@@ -1,0 +1,67 @@
+name: Pester tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pester:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            powershell_sha256: 8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48
+          - os: ubuntu-latest
+            powershell_sha256: a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      POWERSHELL_VERSION: 7.7.1
+      POWERSHELL_SHA256: ${{ matrix.powershell_sha256 }}
+      PESTER_VERSION: 6.3.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned PowerShell
+        # Runs with the runner's preinstalled pwsh; later pwsh steps resolve the pinned one from GITHUB_PATH.
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $asset = if ($IsWindows) { "PowerShell-$env:POWERSHELL_VERSION-win-x64.zip" } else { "powershell-$env:POWERSHELL_VERSION-linux-x64.tar.gz" }
+          $archive = Join-Path $env:RUNNER_TEMP $asset
+          Invoke-WebRequest -Uri "https://github.com/PowerShell/PowerShell/releases/download/v$env:POWERSHELL_VERSION/$asset" -OutFile $archive
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($hash -ne $env:POWERSHELL_SHA256) { throw "SHA-256 mismatch for ${asset}: $hash" }
+          $target = Join-Path $env:RUNNER_TEMP "pwsh-$env:POWERSHELL_VERSION"
+          New-Item -ItemType Directory -Path $target -Force | Out-Null
+          if ($IsWindows) { Expand-Archive -LiteralPath $archive -DestinationPath $target }
+          else {
+            tar -xzf $archive -C $target
+            if ($LASTEXITCODE) { throw "tar failed with exit code $LASTEXITCODE" }
+            chmod +x (Join-Path $target 'pwsh')
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $target -Encoding utf8
+      - name: Require the pinned PowerShell
+        shell: pwsh
+        run: |
+          $version = $PSVersionTable.PSVersion.ToString()
+          Write-Host "PowerShell $version from $PSHOME"
+          if ($version -ne $env:POWERSHELL_VERSION) { throw "Expected PowerShell $env:POWERSHELL_VERSION, got $version." }
+      - name: Install pinned Pester
+        shell: pwsh
+        run: Install-PSResource -Name Pester -Version $env:PESTER_VERSION -Repository PSGallery -Scope CurrentUser -TrustRepository -Quiet
+      - name: Run Pester tests
+        shell: pwsh
+        run: ./scripts/Invoke-Tests.ps1 -PesterVersion $env:PESTER_VERSION -ResultPath (Join-Path $env:RUNNER_TEMP 'pester/results.xml')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pester-${{ matrix.os }}
+          path: ${{ runner.temp }}/pester/results.xml
+          if-no-files-found: warn

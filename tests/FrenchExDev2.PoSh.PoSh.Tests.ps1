@@ -1,5 +1,5 @@
 #requires -Version 7.6
-#requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5' }
+#requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '6.0' }
 
 BeforeAll {
     $script:ModuleName = 'FrenchExDev2.PoSh.PoSh'
